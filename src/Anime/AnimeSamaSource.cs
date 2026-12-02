@@ -120,6 +120,26 @@ public sealed class AnimeSamaSource(SafeHttp http, string language) : IAnimeSour
         return results;
     }
 
+    // "slug.saison3" -> "slug"
+    public static string SlugOf(string seriesId) => seriesId.Split('.')[0];
+
+    // "saison3" -> "Saison 3", "film" -> "Film", "oav" -> "OAV", "saison-1-kai" -> "Saison 1 Kai".
+    public static string LabelFromPath(string path)
+    {
+        var m = Regex.Match(path, @"\Asaison-?([0-9]+)\z", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+        if (m.Success) return "Saison " + m.Groups[1].Value;
+        var words = path.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(w => w.Length <= 3 && w.All(char.IsLetter) && w.Equals("oav", StringComparison.OrdinalIgnoreCase) ? w.ToUpperInvariant() : char.ToUpperInvariant(w[0]) + w[1..]);
+        return string.Join(' ', words);
+    }
+    // The label of a season from its id ("slug.saison3").
+    public static string SeasonLabel(string seriesId) => LabelFromPath(seriesId.Contains('.') ? seriesId[(seriesId.IndexOf('.') + 1)..] : seriesId);
+    // 3 for "slug.saison3"; null for films, OAVs and the like.
+    public static int? SeasonNumber(string seriesId)
+    {
+        var m = Regex.Match(seriesId, @"\.saison-?([0-9]+)\z", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+        return m.Success && int.TryParse(m.Groups[1].Value, out var n) ? n : null;
+    }
+
     private static bool IsFirstSeason((string Name, string Path) season, IReadOnlyList<(string Name, string Path)> all)
         => season.Path.Equals("saison1", StringComparison.OrdinalIgnoreCase)
            || (all.Count > 0 && all[0] == season && !all.Any(s => s.Path.Equals("saison1", StringComparison.OrdinalIgnoreCase)) && Regex.IsMatch(season.Path, @"\Asaison[0-9]+\z", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)));
@@ -157,6 +177,8 @@ public sealed class AnimeSamaSource(SafeHttp http, string language) : IAnimeSour
             var seasonPath = parts[0];
             if (!Regex.IsMatch(seasonPath, @"\A[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1))) continue;
             var name = AnimeGgSource.Clean(m.Groups[1].Value);
+            // Some pages pass the placeholder "nom" (the name of the script's own parameter) instead of a real name.
+            if (name.Length == 0 || name.Equals("nom", StringComparison.OrdinalIgnoreCase)) name = LabelFromPath(seasonPath);
             if (name.Length == 0) continue;
             // VF is also published as vf1 / vf2 on some titles: the plain "vf" page is the one this source reads.
             var lang = parts[^1];

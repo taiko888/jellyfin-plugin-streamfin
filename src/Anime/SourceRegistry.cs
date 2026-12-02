@@ -186,6 +186,13 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
                     && (candidate.Contains(name, StringComparison.Ordinal) || name.Contains(candidate, StringComparison.Ordinal)));
             })).ToArray();
             var exact = unique.Where(c => IsExact(c, anime)).ToArray();
+            // Anime-Sama lists a show's seasons, films and OAVs under one page: when the show itself is the exact match,
+            // all of its seasons are kept so they can be offered together under the language.
+            if (exact.Length == 1 && AnimeSamaSource.IsAnimeSama(source.Id))
+            {
+                var slug = AnimeSamaSource.SlugOf(exact[0].Id);
+                return new(source.Id, source.Name, unique.Where(c => AnimeSamaSource.SlugOf(c.Id) == slug).ToArray());
+            }
             return new(source.Id, source.Name, exact.Length == 1 ? exact : unique);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is ProviderException or HttpRequestException or System.Text.RegularExpressions.RegexMatchTimeoutException or UriFormatException or System.Text.Json.JsonException or OperationCanceledException)

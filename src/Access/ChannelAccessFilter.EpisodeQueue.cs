@@ -43,7 +43,12 @@ public sealed partial class ChannelAccessFilter
             catch (Exception ex) when (!ct.IsCancellationRequested && IsSiteFailure(ex)) { }
         }
         // The quickest working site's episodes come first, so playing the whole show starts on it.
-        var folders = sites.Health.Fastest((await ListAsync(series, user, ct)).OfType<Season>().Where(s => s.ExternalId.StartsWith("source/", StringComparison.Ordinal)),
+        // The seasons sit inside a folder per language, one level below the series.
+        var top = await ListAsync(series, user, ct);
+        var seasons = top.OfType<Season>().ToList();
+        foreach (var group in top.OfType<Folder>().Where(f => f is not Season && f is not Series && f.ExternalId?.StartsWith("lang/", StringComparison.Ordinal) == true))
+            seasons.AddRange((await ListAsync(group, user, ct)).OfType<Season>());
+        var folders = sites.Health.Fastest(seasons.Where(s => s.ExternalId.StartsWith("source/", StringComparison.Ordinal)),
             s => SourceRegistry.Split(s.ExternalId.Split('/', 4).Last()).Provider).ToArray();
         await WarmAsync(folders, ct);
         var episodes = new List<Episode>();
@@ -80,7 +85,7 @@ public sealed partial class ChannelAccessFilter
             // Search series received distinct grouping keys in 0.2, but Jellyfin does not refresh existing channel
             // descendants on every listing. Native Shows/Episodes queries use this stored key, unlike ParentId
             // listings. Repair metadata only; keep IDs and user data unchanged.
-            var series = item as Series ?? (item as Season)?.Series;
+            var series = item as Series ?? (item as Season)?.Series ?? item.FindParent<Series>();
             if (series is not null && !string.IsNullOrEmpty(series.PresentationUniqueKey))
             {
                 foreach (var child in listed.Concat(library.GetItemList(new InternalItemsQuery { ParentId = item.Id, Recursive = false })).DistinctBy(c => c.Id))

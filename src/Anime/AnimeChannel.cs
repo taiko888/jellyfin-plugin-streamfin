@@ -24,7 +24,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
 {
     public string Name => "Anime";
     public string Description => "StreamFin · Browse anime and stream Japanese audio with English subtitles.";
-    public string DataVersion => "streamfin-8-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
+    public string DataVersion => "streamfin-9-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
     public string HomePageUrl => "https://github.com/taiko888/jellyfin-plugin-streamfin";
     public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) => Guid.TryParse(userId, out var id) && Plugin.Allows(id);
@@ -149,48 +149,58 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
             var anime = await catalog.GetAsync(animeId, ct);
             if (!AniListCatalog.IsAllowed(anime)) throw new ProviderException("This title is hidden by the content filter.");
             var matches = await sources.SearchAsync(anime, ct);
+            // One folder per language / site; the seasons are inside it, then the episodes.
             var items = new List<ChannelItemInfo>();
-            foreach (var match in matches)
+            foreach (var match in matches.Where(m => m.Titles.Count > 0))
+                items.Add(Group(scope, anime, match.Id, match.Name));
+            // Jellyfin deletes omitted channel entities. Retain a language whose site is down/disabled while it still
+            // holds saved seasons, so its saved episode progress survives. ContentAccess hides disabled providers.
+            foreach (var provider in SavedSeasons(scope, anime.Id).Select(s => ProviderOf(scope, anime.Id, s)).Distinct())
+                if (!items.Any(i => i.Id == $"lang/{scope}/{anime.Id}/{provider}")) items.Add(Group(scope, anime, provider, provider));
+            if (items.Count == 0)
             {
-                foreach (var candidate in match.Titles)
-                {
-                    var key = SourceRegistry.Key(match.Id, candidate.Id);
-                    var label = match.Titles.Count == 1 && SourceRegistry.IsExact(candidate, anime) ? $"Episodes · {match.Name}" : $"{match.Name} · {candidate.Title}";
-                    // The first source found is Season 1 (what series Play and Next Up use); the others are "Also on" seasons.
-                    // A status row for a site without this title comes before it, so only source rows count.
-                    var main = !items.Any(IsSource);
-                    var item = Folder($"source/{scope}/{anime.Id}/{key}", main ? label : label.Replace("Episodes · ", "Also on ", StringComparison.Ordinal),
-                        match.Id is AnimeSamaSource.VostfrId or AnimeSamaSource.VfId ? AnimeSamaSource.Describe(match.Id) + ". Choose another provider here if this source is unavailable."
-                            : "Japanese audio with English subtitles. Choose another provider here if this source is unavailable.");
-                    item.FolderType = ChannelFolderType.Season;
-                    item.IndexNumber = main ? 1 : AlternateSeason(match.Id);
-                    item.ImageUrl = anime.Image;
-                    items.Add(item);
-                }
-                if (match.Titles.Count == 0)
+                // No site has this title: say so (a note, not a season).
+                foreach (var match in matches)
                 {
                     var message = match.Error ?? "No matching title found.";
-                    // A site without this title is a note, not a season: it must not add to the season count.
-                    // Only shown when no source at all was found, so the page is never empty.
-                    if (matches.Any(m => m.Titles.Count > 0)) continue;
                     var item = Folder($"title/{scope}/{anime.Id}/{match.Id}/status", $"{match.Name} · {message}", message);
                     item.IndexNumber = AlternateSeason(match.Id);
                     items.Add(item);
                 }
             }
-            // Jellyfin deletes omitted channel entities. Retain previously discovered source
-            // folders if a provider is down/disabled, so its saved episode progress survives.
-            // ContentAccess hides disabled providers from all cached and current listings.
-            var parent = library.GetNewItemId(id + "Anime16", typeof(Series));
-            foreach (var saved in library.GetItemList(new InternalItemsQuery { ParentId = parent, Recursive = false }).OfType<Season>())
+            return Result(items);
+        }
+        if (parts is ["lang", var langScope, var langAnime, var provider] && int.TryParse(langAnime, out var langAnimeId))
+        {
+            var anime = await catalog.GetAsync(langAnimeId, ct);
+            if (!AniListCatalog.IsAllowed(anime)) throw new ProviderException("This title is hidden by the content filter.");
+            var items = new List<ChannelItemInfo>();
+            var position = 0;
+            foreach (var match in (await sources.SearchAsync(anime, ct)).Where(m => m.Id == provider))
             {
-                if (!saved.ExternalId.StartsWith($"source/{scope}/{anime.Id}/", StringComparison.Ordinal)
-                    || items.Any(i => i.Id == saved.ExternalId)) continue;
+                var grouped = match.Titles.Any(t => SourceRegistry.IsExact(t, anime));
+                foreach (var candidate in match.Titles)
+                {
+                    position++;
+                    var key = SourceRegistry.Key(match.Id, candidate.Id);
+                    var isSama = AnimeSamaSource.IsAnimeSama(match.Id);
+                    var label = isSama ? (grouped ? AnimeSamaSource.SeasonLabel(candidate.Id) : candidate.Title)
+                        : match.Titles.Count == 1 && SourceRegistry.IsExact(candidate, anime) ? $"Episodes · {match.Name}" : $"{match.Name} · {candidate.Title}";
+                    var item = Folder($"source/{langScope}/{anime.Id}/{key}", label,
+                        isSama ? AnimeSamaSource.Describe(match.Id) : "Japanese audio with English subtitles.");
+                    item.FolderType = ChannelFolderType.Season;
+                    // Season numbers are per language: Saison 3 is 3, films and OAVs follow the numbered seasons.
+                    item.IndexNumber = isSama ? AnimeSamaSource.SeasonNumber(candidate.Id) ?? 100 + position : position;
+                    item.ImageUrl = anime.Image;
+                    items.Add(item);
+                }
+            }
+            foreach (var saved in SavedSeasons(langScope, anime.Id).Where(s => ProviderOf(langScope, anime.Id, s) == provider))
+            {
+                if (items.Any(i => i.Id == saved.ExternalId)) continue;
                 var item = Folder(saved.ExternalId, saved.Name, saved.Overview);
                 item.FolderType = ChannelFolderType.Season;
-                // A kept season that was Season 1 moves aside when another source is Season 1 now.
-                item.IndexNumber = saved.IndexNumber == 1 && items.Any(i => IsSource(i) && i.IndexNumber == 1)
-                    ? AlternateSeason(SourceRegistry.Split(saved.ExternalId.Split('/', 4)[3]).Provider) : saved.IndexNumber;
+                item.IndexNumber = saved.IndexNumber;
                 item.ProviderIds = saved.ProviderIds;
                 items.Add(item);
             }
@@ -201,6 +211,31 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
             return await EpisodesAsync(sourceScope, await catalog.GetAsync(sourceAnimeId, ct), sourceId, ct);
         return Result([]);
     }
+
+    // The language / site folder of a title: its seasons, then their episodes, are inside it.
+    private static ChannelItemInfo Group(string scope, Anime anime, string provider, string siteName)
+    {
+        var (name, overview) = provider switch
+        {
+            AnimeSamaSource.VostfrId => ("VOSTFR", AnimeSamaSource.Describe(provider)),
+            AnimeSamaSource.VfId => ("VF", AnimeSamaSource.Describe(provider)),
+            _ => (siteName, "Japanese audio with English subtitles.")
+        };
+        var item = Folder($"lang/{scope}/{anime.Id}/{provider}", name, overview);
+        item.IndexNumber = Math.Max(0, Array.IndexOf(SourceRegistry.Order, provider)) + 1;
+        item.ImageUrl = anime.Image;
+        return item;
+    }
+
+    // Seasons saved earlier for this title, wherever they sit under it.
+    private IEnumerable<Season> SavedSeasons(string scope, int animeId)
+    {
+        var series = library.GetNewItemId($"title/{scope}/{animeId}Anime16", typeof(Series));
+        return library.GetItemList(new InternalItemsQuery { ParentId = series, Recursive = true }).OfType<Season>()
+            .Where(s => s.ExternalId.StartsWith($"source/{scope}/{animeId}/", StringComparison.Ordinal));
+    }
+    private static string ProviderOf(string scope, int animeId, Season season)
+        => SourceRegistry.Split(season.ExternalId[$"source/{scope}/{animeId}/".Length..]).Provider;
 
     public static int AlternateSeason(string provider) => 101 + Math.Max(0, Array.IndexOf(SourceRegistry.Order, provider));
     private static bool IsSource(ChannelItemInfo item) => item.Id.StartsWith("source/", StringComparison.Ordinal);
@@ -327,7 +362,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
         var provider = SourceRegistry.Split(episode).Provider;
         var prefix = $"source/{scope}/{anime.Id}/";
         var series = library.GetNewItemId($"title/{scope}/{anime.Id}Anime16", typeof(Series));
-        foreach (var folder in library.GetItemList(new InternalItemsQuery { ParentId = series, Recursive = false }).OfType<Season>()
+        foreach (var folder in library.GetItemList(new InternalItemsQuery { ParentId = series, Recursive = true }).OfType<Season>()
                      .Where(s => s.ExternalId.StartsWith(prefix, StringComparison.Ordinal) && SourceRegistry.Split(s.ExternalId[prefix.Length..]).Provider == provider))
         {
             var list = await sources.EpisodesAsync(folder.ExternalId[prefix.Length..], anime, ct);
@@ -352,9 +387,11 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
         var provider = SourceRegistry.Split(episode).Provider;
         var series = library.GetNewItemId($"title/{scope}/{animeId}Anime16", typeof(Series));
         var prefix = $"source/{scope}/{animeId}/";
-        var folders = library.GetItemList(new InternalItemsQuery { ParentId = series, Recursive = false }).OfType<Season>()
+        var folders = library.GetItemList(new InternalItemsQuery { ParentId = series, Recursive = true }).OfType<Season>()
             .Where(s => s.ExternalId.StartsWith(prefix, StringComparison.Ordinal) && SourceRegistry.Split(s.ExternalId[prefix.Length..]).Provider == provider).ToArray();
         if (folders.Length == 0) return null;
+        // Anime-Sama's seasons are named "Saison N": the site is asked instead (the show's exact match is its first season).
+        if (AnimeSamaSource.IsAnimeSama(provider)) return null;
         return folders.Length == 1 && folders[0].Name.StartsWith("Episodes · ", StringComparison.Ordinal);
     }
 
