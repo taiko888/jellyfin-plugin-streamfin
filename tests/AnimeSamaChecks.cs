@@ -25,6 +25,12 @@ static class AnimeSamaChecks
         AnimeSamaSource.ParseSeasons("panneauAnime(\"Saison 1\", \"saison1/vf\");", "vf", out var notDerived);
         Check(!notDerived, "Anime-Sama seasons listed in the wanted language are not derived");
 
+        // Placeholder name "nom" is replaced by a label made from the season path; seasons group under their show.
+        var named = AnimeSamaSource.ParseSeasons("panneauAnime(\"nom\", \"saison1/vostfr\"); panneauAnime(\"Film\", \"film/vostfr\");", "vostfr");
+        Check(named.Select(s => s.Name).SequenceEqual(new[] { "Saison 1", "Film" }), "Anime-Sama placeholder season names become Saison N");
+        Check(AnimeSamaSource.SeasonLabel("sword-art-online.saison3") == "Saison 3" && AnimeSamaSource.SeasonNumber("sword-art-online.saison3") == 3
+            && AnimeSamaSource.SeasonNumber("x.film") is null && AnimeSamaSource.SlugOf("sword-art-online.saison3") == "sword-art-online", "Anime-Sama season ids give a label, a number and their show");
+
         var found = AnimeSamaSource.ParseSearch("""
             <a href="https://anime-sama.to/catalogue/frieren/" class="x"><h3>Frieren &amp; Co</h3><p>alt</p></a>
             <a href="/catalogue/frieren/"><h3>Duplicate</h3></a>
