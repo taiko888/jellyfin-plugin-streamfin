@@ -170,9 +170,10 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
                 if (match.Titles.Count == 0)
                 {
                     var message = match.Error ?? "No matching title found.";
+                    // A site without this title is a note, not a season: it must not add to the season count.
+                    // Only shown when no source at all was found, so the page is never empty.
+                    if (matches.Any(m => m.Titles.Count > 0)) continue;
                     var item = Folder($"title/{scope}/{anime.Id}/{match.Id}/status", $"{match.Name} · {message}", message);
-                    item.FolderType = ChannelFolderType.Season;
-                    // Never Season 1: that number belongs to the source that plays.
                     item.IndexNumber = AlternateSeason(match.Id);
                     items.Add(item);
                 }

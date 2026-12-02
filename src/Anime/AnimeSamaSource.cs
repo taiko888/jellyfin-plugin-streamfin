@@ -114,9 +114,15 @@ public sealed class AnimeSamaSource(SafeHttp http, string language) : IAnimeSour
         var results = new List<SourceTitle>();
         for (var i = 0; i < slugs.Length; i++)
             foreach (var season in seasons[i])
-                results.Add(new($"{slugs[i].Slug}.{season.Path}", seasons[i].Count == 1 ? slugs[i].Name : $"{slugs[i].Name} {season.Name}"));
+                // The first season carries the plain title so it is recognised as the exact match for the show;
+                // later seasons, films and OAVs keep their own name and are not offered as extra "seasons" of it.
+                results.Add(new($"{slugs[i].Slug}.{season.Path}", seasons[i].Count == 1 || IsFirstSeason(season, seasons[i]) ? slugs[i].Name : $"{slugs[i].Name} {season.Name}"));
         return results;
     }
+
+    private static bool IsFirstSeason((string Name, string Path) season, IReadOnlyList<(string Name, string Path)> all)
+        => season.Path.Equals("saison1", StringComparison.OrdinalIgnoreCase)
+           || (all.Count > 0 && all[0] == season && !all.Any(s => s.Path.Equals("saison1", StringComparison.OrdinalIgnoreCase)) && Regex.IsMatch(season.Path, @"\Asaison[0-9]+\z", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)));
 
     public static IReadOnlyList<(string Slug, string Name)> ParseSearch(string html) => Matches(html,
         @"<a\b[^>]*href=""[^""]*?/catalogue/([a-z0-9][a-z0-9-]*)/?""[^>]*>(.*?)</a>")
