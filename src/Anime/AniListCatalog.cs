@@ -20,13 +20,13 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
     // Typing a search fires a query per pause. Searches get part of the budget and never wait,
     // so browsing a page always has slots left.
     private readonly RateWindow searches = new(15, TimeSpan.FromMinutes(1));
-    private const string Fields = "id idMal title { romaji english native } synonyms startDate { year } description(asHtml:false) coverImage { large } bannerImage duration isAdult averageScore genres episodes tags { name rank isMediaSpoiler isAdult } studios { nodes { name isAnimationStudio } } nextAiringEpisode { episode }";
+    private const string Fields = "id idMal title { romaji english native } synonyms startDate { year } description(asHtml:false) coverImage { large } bannerImage duration isAdult averageScore genres episodes tags { name rank isMediaSpoiler isAdult } studios { nodes { name isAnimationStudio } } nextAiringEpisode { episode } format relations { edges { relationType(version:2) node { id format } } } streamingEpisodes { title thumbnail }";
     // AniList ranks tags by relevance; the strongest few describe a title, the rest are noise.
     private const int MaxTags = 8;
     private static readonly Uri Endpoint = new("https://graphql.anilist.co");
     private static readonly TimeSpan StaleFor = TimeSpan.FromHours(24);
-    // ".2" since titles carry score, tags, studios and banner: titles cached without them are fetched again.
-    private string Revision => (Plugin.Instance?.Configuration.CacheRevision ?? 0).ToString(CultureInfo.InvariantCulture) + ".2";
+    // ".3" since titles carry sequel links and episode pictures; ".2" added score, tags, studios and banner: titles cached without them are fetched again.
+    private string Revision => (Plugin.Instance?.Configuration.CacheRevision ?? 0).ToString(CultureInfo.InvariantCulture) + ".3";
     private TimeSpan Lifetime => TimeSpan.FromMinutes(Math.Clamp(Plugin.Instance?.Configuration.MetadataCacheMinutes ?? 60, 1, 1440));
     private TimeSpan TitleLifetime => Lifetime < TimeSpan.FromHours(6) ? TimeSpan.FromHours(6) : Lifetime;
     public static bool IsAllowed(Anime anime, bool hideAdult, bool hideEcchi) =>
@@ -56,7 +56,7 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
         {
             using var document = await QueryAsync(query, new { page, search = search?.Trim() }, token, category == "search");
             var root = document.RootElement.GetProperty("data").GetProperty("Page");
-            var items = root.GetProperty("media").EnumerateArray().Select(Parse).Where(IsAllowed).ToArray();
+            var items = root.GetProperty("media").EnumerateArray().Select(Parse).Where(a => IsAllowed(a) && !a.IsSequel).ToArray();
             foreach (var item in items) Remember(item);
             var result = new CatalogPage(items, root.GetProperty("pageInfo").GetProperty("hasNextPage").GetBoolean());
             // Searches are typed a letter at a time; keep them longer so retyping costs nothing.
@@ -184,10 +184,28 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
         // An airing show has episodes up to the next one; a finished show reports its total.
         var next = node.TryGetProperty("nextAiringEpisode", out var airing) && airing.ValueKind == JsonValueKind.Object ? Number(airing, "episode") : null;
         var available = next is > 1 ? next - 1 : next is null ? Number(node, "episodes") : null;
+        // A TV season that follows another TV season is not listed on its own: it is reached through the first season.
+        static bool IsShow(string? format) => format is "TV" or "TV_SHORT" or "ONA";
+        var sequel = IsShow(Text(node, "format")) && node.TryGetProperty("relations", out var relations) && relations.ValueKind == JsonValueKind.Object
+            && relations.TryGetProperty("edges", out var edges) && edges.ValueKind == JsonValueKind.Array
+            && edges.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object && Text(e, "relationType") == "PREQUEL"
+                && e.TryGetProperty("node", out var before) && before.ValueKind == JsonValueKind.Object && IsShow(Text(before, "format")));
+        // Real episode pictures where a streaming site published them ("Episode 5 - ..." and its thumbnail).
+        var pictures = new Dictionary<int, string>();
+        if (node.TryGetProperty("streamingEpisodes", out var streaming) && streaming.ValueKind == JsonValueKind.Array)
+            foreach (var entry in streaming.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(Text(entry, "title") ?? "", @"^\s*(?:Episode|Ep\.?|E)\s*([0-9]{1,4})\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+                var thumbnail = Text(entry, "thumbnail");
+                if (!match.Success || !int.TryParse(match.Groups[1].Value, out var number) || pictures.ContainsKey(number)) continue;
+                if (!Uri.TryCreate(thumbnail, UriKind.Absolute, out var thumbnailUri) || thumbnailUri.Scheme != "https"
+                    || !(thumbnailUri.Host.EndsWith(".anilist.co", StringComparison.Ordinal) || thumbnailUri.Host.EndsWith(".crunchyroll.com", StringComparison.Ordinal))) continue;
+                pictures[number] = thumbnail!;
+            }
         return new Anime(node.GetProperty("id").GetInt32(), Text(title, "english") ?? Text(title, "romaji") ?? "Unknown anime", aliases,
             Number(node.GetProperty("startDate"), "year"), AnimeGgSource.Clean(Text(node, "description") ?? ""), image,
             Number(node, "duration"), node.GetProperty("isAdult").GetBoolean(), node.GetProperty("genres").EnumerateArray().Select(g => g.GetString()!).ToArray(),
-            Number(node, "idMal"), available, Number(node, "averageScore") is > 0 and <= 100 and var score ? score : null, tags, studios, banner);
+            Number(node, "idMal"), available, Number(node, "averageScore") is > 0 and <= 100 and var score ? score : null, tags, studios, banner, sequel, pictures.Count > 0 ? pictures : null);
     }
     // Refreshing what is already shown waits while fewer than a fifth of the minute's calls are left.
     private bool Spare => budget.Free(DateTime.UtcNow) > 5;

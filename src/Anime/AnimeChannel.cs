@@ -265,14 +265,18 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
         var provider = SourceRegistry.Split(sourceId).Provider;
         var name = sources.Name(sourceId);
         // The season listing has already numbered this source (Season 1 or "Also on" 101+); episodes follow it.
+        // AniList's episode pictures describe the show's own episodes: for Anime-Sama they fit its first season only.
+        var pictured = !AnimeSamaSource.IsAnimeSama(provider) || AnimeSamaSource.SeasonNumber(SourceRegistry.Split(sourceId).Id) == 1;
         var season = (library.GetItemById(library.GetNewItemId($"source/{scope}/{anime.Id}/{sourceId}Anime16", typeof(Season))) as Season)?.IndexNumber ?? 1;
-        return Result(episodes.Select(episode => new ChannelItemInfo
+        var listed = episodes.Select(episode => new ChannelItemInfo
         {
             Id = $"episode/{scope}/{anime.Id}/{SourceRegistry.Key(provider, episode.Id)}",
-            Name = $"{episode.Number.ToString(CultureInfo.InvariantCulture)} · {episode.Title}",
+            // Jellyfin puts the number in front of the name ("1. Épisode 1"); only a recap like 12.5 needs it in the name.
+            Name = episode.Number == decimal.Truncate(episode.Number) ? episode.Title : $"{episode.Number.ToString(CultureInfo.InvariantCulture)} · {episode.Title}",
             SeriesName = anime.Title, Type = ChannelItemType.Media, MediaType = ChannelMediaType.Video,
             // Episode cards are wide, so the banner fits them better than the tall poster.
-            ContentType = ChannelMediaContentType.Episode, ImageUrl = anime.Banner ?? anime.Image,
+            ContentType = ChannelMediaContentType.Episode, ImageUrl = pictured && episode.Number == decimal.Truncate(episode.Number) && anime.EpisodeImages is { } pictures
+                && pictures.TryGetValue((int)episode.Number, out var picture) ? picture : anime.Banner ?? anime.Image,
             Overview = AnimeSamaSource.IsAnimeSama(provider) ? $"{AnimeSamaSource.Describe(provider)} · {name}"
                 : provider == "zoko" ? $"Japanese audio · English subtitles (selectable) · {name}" : $"Japanese audio · English subtitles (embedded in the video) · {name}",
             IndexNumber = episode.Number == decimal.Truncate(episode.Number) ? (int)episode.Number : null,
@@ -280,7 +284,21 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
             RunTimeTicks = anime.Duration is > 0 ? TimeSpan.FromMinutes(anime.Duration.Value).Ticks : null,
             // The AniFin provider key predates the rename; watch state is matched on it.
             Tags = ["StreamFin"], ProviderIds = new Dictionary<string, string> { ["AniFinEpisode"] = SourceRegistry.Key(provider, episode.Id) }
-        }).Select(item => { Describe(anime, item, banner: false); return item; }));
+        }).Select(item => { Describe(anime, item, banner: false); return item; }).ToList();
+        await RenameAsync(listed, ct);
+        return Result(listed);
+    }
+
+    // Jellyfin shows "number. name" itself, so a whole-number episode is named without its number. Episodes saved
+    // earlier as "12 · Title" are brought in line (watch state is kept: the item stays the same).
+    private async Task RenameAsync(IEnumerable<ChannelItemInfo> listed, CancellationToken ct)
+    {
+        foreach (var item in listed)
+        {
+            if (library.GetItemById(library.GetNewItemId(item.Id + "Anime16", typeof(Episode))) is not Episode saved || saved.Name == item.Name) continue;
+            saved.Name = item.Name;
+            await saved.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, ct);
+        }
     }
 
     public async Task<IEnumerable<MediaSourceInfo>> GetChannelItemMediaInfo(string id, CancellationToken ct)
