@@ -26,6 +26,23 @@ static class MetadataChecks
             "AniList gives score, banner, the strongest non-spoiler tags and the animation studios");
         using var foreign = JsonDocument.Parse(anilist.RootElement.GetRawText().Replace("https://s4.anilist.co/b.jpg", "https://evil.example/b.jpg"));
         Check(AniListCatalog.Parse(foreign.RootElement).Banner is null, "a banner from anywhere but AniList's own images is dropped");
+        using var streaming = JsonDocument.Parse("""
+            {"streamingEpisodes":[
+              {"title":"Episode 1 - Start","thumbnail":"https://img1.ak.crunchyroll.com/i/1.jpg"},
+              {"title":"Episode 2 - Next","thumbnail":"https://evil.example/2.jpg"},
+              {"title":"Episode 3 - Plain http","thumbnail":"http://img1.ak.crunchyroll.com/3.jpg"},
+              {"title":"Episode 4 - One","thumbnail":"https://img1.ak.crunchyroll.com/4a.jpg"},
+              {"title":"Episode 4 - Two","thumbnail":"https://img1.ak.crunchyroll.com/4b.jpg"},
+              {"title":"Episode 5.5 - Recap","thumbnail":"https://img1.ak.crunchyroll.com/55.jpg"},
+              {"title":"Ep. 6","thumbnail":"https://s4.anilist.co/6.jpg"},
+              {"title":"Special","thumbnail":"https://img1.ak.crunchyroll.com/s.jpg"},
+              {"title":"Episode 7","thumbnail":null}]}
+            """);
+        var shots = AniListCatalog.EpisodeImages(streaming.RootElement);
+        Check(shots is { Count: 2 } && shots[1] == "https://img1.ak.crunchyroll.com/i/1.jpg" && shots[6] == "https://s4.anilist.co/6.jpg",
+            "episode pictures are kept by number; foreign hosts, plain http, repeated numbers, fractions and untitled entries are dropped");
+        using var none = JsonDocument.Parse("""{"streamingEpisodes":[]}""");
+        Check(AniListCatalog.EpisodeImages(none.RootElement) is null && naruto.EpisodeImages is null, "a title without episode pictures has none");
         var series = new ChannelItemInfo { Id = "title/popular/20", ProviderIds = new() { ["Custom"] = "anifin-series-20" } };
         AnimeChannel.Describe(naruto, series);
         Check(series.CommunityRating == 7.9f && series.Studios.SequenceEqual(["Pierrot"]) && series.Tags.SequenceEqual(["StreamFin", "Ninja", "Shounen"])
