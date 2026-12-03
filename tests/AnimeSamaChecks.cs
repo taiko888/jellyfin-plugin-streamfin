@@ -31,6 +31,15 @@ static class AnimeSamaChecks
         Check(AnimeSamaSource.SeasonLabel("sword-art-online.saison3") == "Saison 3" && AnimeSamaSource.SeasonNumber("sword-art-online.saison3") == 3
             && AnimeSamaSource.SeasonNumber("x.film") is null && AnimeSamaSource.SlugOf("sword-art-online.saison3") == "sword-art-online", "Anime-Sama season ids give a label, a number and their show");
 
+        // A TV season after another TV season is a sequel (hidden from listings); episode pictures come from streaming sites.
+        var node = System.Text.Json.JsonDocument.Parse("""
+            {"id":2,"title":{"romaji":"Example 2","english":null,"native":null},"synonyms":[],"startDate":{"year":2020},"description":"","coverImage":{"large":null},
+             "bannerImage":null,"duration":24,"isAdult":false,"genres":[],"format":"TV","relations":{"edges":[{"relationType":"PREQUEL","node":{"id":1,"format":"TV"}}]},
+             "streamingEpisodes":[{"title":"Episode 3 - Name","thumbnail":"https://img1.ak.crunchyroll.com/a.jpg"},{"title":"Episode 4","thumbnail":"https://evil.example/a.jpg"}]}
+            """).RootElement;
+        var sequelAnime = AniListCatalog.Parse(node);
+        Check(sequelAnime.IsSequel && sequelAnime.EpisodeImages is { Count: 1 } shown && shown.ContainsKey(3), "AniList sequels are recognised and only known picture hosts are kept");
+
         var found = AnimeSamaSource.ParseSearch("""
             <a href="https://anime-sama.to/catalogue/frieren/" class="x"><h3>Frieren &amp; Co</h3><p>alt</p></a>
             <a href="/catalogue/frieren/"><h3>Duplicate</h3></a>
