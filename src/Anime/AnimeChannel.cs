@@ -155,8 +155,8 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
                 items.Add(Group(scope, anime, match.Id, match.Name));
             // Jellyfin deletes omitted channel entities. Retain a language whose site is down/disabled while it still
             // holds saved seasons, so its saved episode progress survives. ContentAccess hides disabled providers.
-            foreach (var provider in SavedSeasons(scope, anime.Id).Select(s => ProviderOf(scope, anime.Id, s)).Distinct())
-                if (!items.Any(i => i.Id == $"lang/{scope}/{anime.Id}/{provider}")) items.Add(Group(scope, anime, provider, provider));
+            foreach (var savedProvider in SavedSeasons(scope, anime.Id).Select(s => ProviderOf(scope, anime.Id, s)).Distinct())
+                if (!items.Any(i => i.Id == $"lang/{scope}/{anime.Id}/{savedProvider}")) items.Add(Group(scope, anime, savedProvider, savedProvider));
             if (items.Count == 0)
             {
                 // No site has this title: say so (a note, not a season).
@@ -170,13 +170,13 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
             }
             return Result(items);
         }
-        if (parts is ["lang", var langScope, var langAnime, var provider] && int.TryParse(langAnime, out var langAnimeId))
+        if (parts is ["lang", var langScope, var langAnime, var langProvider] && int.TryParse(langAnime, out var langAnimeId))
         {
             var anime = await catalog.GetAsync(langAnimeId, ct);
             if (!AniListCatalog.IsAllowed(anime)) throw new ProviderException("This title is hidden by the content filter.");
             var items = new List<ChannelItemInfo>();
             var position = 0;
-            foreach (var match in (await sources.SearchAsync(anime, ct)).Where(m => m.Id == provider))
+            foreach (var match in (await sources.SearchAsync(anime, ct)).Where(m => m.Id == langProvider))
             {
                 var grouped = match.Titles.Any(t => SourceRegistry.IsExact(t, anime));
                 foreach (var candidate in match.Titles)
@@ -195,7 +195,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
                     items.Add(item);
                 }
             }
-            foreach (var saved in SavedSeasons(langScope, anime.Id).Where(s => ProviderOf(langScope, anime.Id, s) == provider))
+            foreach (var saved in SavedSeasons(langScope, anime.Id).Where(s => ProviderOf(langScope, anime.Id, s) == langProvider))
             {
                 if (items.Any(i => i.Id == saved.ExternalId)) continue;
                 var item = Folder(saved.ExternalId, saved.Name, saved.Overview);
