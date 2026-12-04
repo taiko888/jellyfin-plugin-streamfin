@@ -41,6 +41,34 @@ static class MetadataChecks
         var shots = AniListCatalog.EpisodeImages(streaming.RootElement);
         Check(shots is { Count: 2 } && shots[1] == "https://img1.ak.crunchyroll.com/i/1.jpg" && shots[6] == "https://s4.anilist.co/6.jpg",
             "episode pictures are kept by number; foreign hosts, plain http, repeated numbers, fractions and untitled entries are dropped");
+        using var seasonNode = JsonDocument.Parse("""
+            {"id":2,"episodes":13,"status":"FINISHED","streamingEpisodes":[{"title":"Episode 1","thumbnail":"https://img1.ak.crunchyroll.com/i/s2.jpg"}],
+             "relations":{"edges":[
+               {"relationType":"PREQUEL","node":{"id":1,"type":"ANIME","format":"TV"}},
+               {"relationType":"SEQUEL","node":{"id":9,"type":"ANIME","format":"MOVIE"}},
+               {"relationType":"SEQUEL","node":{"id":3,"type":"ANIME","format":"TV"}}]}}
+            """);
+        var seasonEntry = AniListCatalog.ParseSeason(seasonNode.RootElement);
+        Check(seasonEntry is { Id: 2, Episodes: 13, Finished: true, Prequel: 1, Sequel: 3 } && seasonEntry.Images![1].EndsWith("s2.jpg"),
+            "a season knows its television prequel and sequel (not a film) and its own episode pictures");
+        Check(AniListCatalog.Fits(seasonEntry, 13, 13) && AniListCatalog.Fits(seasonEntry, 12, 12) && !AniListCatalog.Fits(seasonEntry, 25, 25),
+            "a season's pictures are used only when the site's season has about as many episodes");
+        using var kitsuMapping = JsonDocument.Parse("""{"data":[{"id":"1","type":"mappings"}],"included":[{"id":"../x","type":"anime"},{"id":"11061","type":"anime"}]}""");
+        Check(KitsuCatalog.ParseMapping(kitsuMapping.RootElement) == "11061" && KitsuCatalog.ParseMapping(JsonDocument.Parse("""{"data":[]}""").RootElement) is null,
+            "a Kitsu mapping gives the number of its anime, and only digits go into a path");
+        using var kitsuPage = JsonDocument.Parse("""
+            {"data":[
+              {"attributes":{"number":1,"thumbnail":{"original":"https://media.kitsu.app/episodes/thumbnails/1/original.jpg"}}},
+              {"attributes":{"number":2,"thumbnail":{"original":"https://evil.example/2.jpg"}}},
+              {"attributes":{"number":3,"thumbnail":null}},
+              {"attributes":{"number":4,"thumbnail":{"original":"https://media.kitsu.app/4a.jpg"}}},
+              {"attributes":{"number":4,"thumbnail":{"original":"https://media.kitsu.app/4b.jpg"}}},
+              {"attributes":{"number":null,"thumbnail":{"original":"https://media.kitsu.app/n.jpg"}}}]}
+            """);
+        var kitsuFound = new Dictionary<int, string>();
+        var kitsuRepeated = new HashSet<int>();
+        Check(KitsuCatalog.ParseEpisodes(kitsuPage.RootElement, kitsuFound, kitsuRepeated) == 6 && kitsuFound.Count == 2 && kitsuFound[1].EndsWith("/original.jpg") && kitsuRepeated.SetEquals([4]),
+            "Kitsu episode pictures are kept by number from Kitsu's own hosts; foreign hosts, missing pictures and numbers are dropped and a repeated number is flagged");
         using var none = JsonDocument.Parse("""{"streamingEpisodes":[]}""");
         Check(AniListCatalog.EpisodeImages(none.RootElement) is null && naruto.EpisodeImages is null, "a title without episode pictures has none");
         var series = new ChannelItemInfo { Id = "title/popular/20", ProviderIds = new() { ["Custom"] = "anifin-series-20" } };
