@@ -19,12 +19,12 @@ using MediaBrowser.Model.Drawing;
 namespace StreamFin;
 
 public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, SourceRegistry sources, StreamRelay relay,
-    IHttpContextAccessor contexts, IAuthorizationContext authorization, ILibraryManager library, ILogger<AnimeChannel> logger)
+    IHttpContextAccessor contexts, IAuthorizationContext authorization, ILibraryManager library, ArtworkCache artwork, ILogger<AnimeChannel> logger)
     : IChannel, IHasCacheKey, IRequiresMediaInfoCallback
 {
     public string Name => "Anime";
     public string Description => "StreamFin · Browse anime and stream Japanese audio with English subtitles.";
-    public string DataVersion => "streamfin-9-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
+    public string DataVersion => "streamfin-10-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
     public string HomePageUrl => "https://github.com/taiko888/jellyfin-plugin-streamfin";
     public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) => Guid.TryParse(userId, out var id) && Plugin.Allows(id);
@@ -62,6 +62,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
         try
         {
             var result = await BrowseAsync(id, ct);
+            await artwork.PrepareAsync(result.Items, ct);
             ChannelMetadata.InBackground(token => ChannelMetadata.SyncAsync(library, Name, result.Items, token), logger);
             return result;
         }

@@ -96,6 +96,10 @@ public static class ChannelMetadata
             item.ProviderIds = MergeIds(item.ProviderIds, info.ProviderIds!);
             changed = true;
         }
+        // The channel's main image is the Primary image. Apply it to already-saved items too,
+        // so old remote-URL paths are replaced by the locally cached file.
+        if (info.ImageUrl is { } primaryImage)
+            changed |= ReplaceImage(item, ImageType.Primary, primaryImage);
         if (art is not null)
         {
             changed |= AddImage(item, ImageType.Backdrop, art.Backdrop);
@@ -108,18 +112,21 @@ public static class ChannelMetadata
         return changed;
     }
 
-    // Only a picture the item does not have yet, and only over https.
+    private static bool IsRemoteImage(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
+
+    // Image paths assigned to Jellyfin must be local files, never remote URLs.
     public static bool AddImage(BaseItem item, ImageType type, string? url)
     {
-        if (string.IsNullOrWhiteSpace(url) || item.HasImage(type) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return false;
+        if (string.IsNullOrWhiteSpace(url) || IsRemoteImage(url)) return false;
+        if (item.HasImage(type) && item.GetImageInfo(type, 0)?.Path is { } current && File.Exists(current)) return false;
         item.SetImagePath(type, url);
         return true;
     }
 
-    // The picture the listing now gives, in place of a different one the item has; only over https.
+    // The picture the listing now gives, in place of a different one the item has; only local files.
     public static bool ReplaceImage(BaseItem item, ImageType type, string? url)
     {
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return false;
+        if (string.IsNullOrWhiteSpace(url) || IsRemoteImage(url)) return false;
         if (item.HasImage(type) && item.GetImageInfo(type, 0)?.Path == url) return false;
         item.SetImagePath(type, url);
         return true;

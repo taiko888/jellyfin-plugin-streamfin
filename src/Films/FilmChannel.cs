@@ -23,14 +23,14 @@ namespace StreamFin;
 // The scope (listing name) keeps one title from being moved between folders by Jellyfin;
 // the TMDB provider ID lets watch progress follow the title across listings.
 public sealed class FilmChannel(TmdbCatalog catalog, FilmVersions versions, IHttpContextAccessor contexts,
-    IAuthorizationContext authorization, ILibraryManager library, ILogger<FilmChannel> logger)
+    IAuthorizationContext authorization, ILibraryManager library, ArtworkCache artwork, ILogger<FilmChannel> logger)
     : IChannel, IHasCacheKey, IRequiresMediaInfoCallback
 {
     public const string ChannelName = "Movies & TV";
     public static bool IsAvailable => Plugin.Instance?.Configuration is { Enabled: true, FilmEnabled: true } && TmdbCatalog.HasKey;
     public string Name => ChannelName;
     public string Description => "StreamFin · Browse movies and TV and stream them online.";
-    public string DataVersion => "streamfin-film-3-" + IsAvailable + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
+    public string DataVersion => "streamfin-film-4-" + IsAvailable + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
     public string HomePageUrl => "https://github.com/taiko888/jellyfin-plugin-streamfin";
     public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) => IsAvailable && Guid.TryParse(userId, out var id) && Plugin.Allows(id);
@@ -115,6 +115,7 @@ public sealed class FilmChannel(TmdbCatalog catalog, FilmVersions versions, IHtt
         try
         {
             var result = await BrowseAsync(id, ct);
+            await artwork.PrepareAsync(result.Items, ct);
             // Saved titles get what the listing now knows, in the background.
             ChannelMetadata.InBackground(token => ChannelMetadata.SyncAsync(library, Name, result.Items, token), logger);
             return result;

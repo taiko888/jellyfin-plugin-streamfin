@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 namespace StreamFin;
 
 public sealed class MusicSearch(MusicCatalog catalog, ILibraryManager library, SearchHistory history, IHttpContextAccessor contexts,
-    IAuthorizationContext authorization, ILogger<MusicSearch> logger, PlaylistImport importer) : IInternalSearchProvider
+    IAuthorizationContext authorization, ILogger<MusicSearch> logger, PlaylistImport importer, ArtworkCache artwork) : IInternalSearchProvider
 {
     // Jellyfin derives channel item IDs from external ID + channel name + "16".
     public const string FolderKey = "search" + MusicChannel.ChannelName + "16";
@@ -44,7 +44,7 @@ public sealed class MusicSearch(MusicCatalog catalog, ILibraryManager library, S
     }
 
     // Stores a found artist, album or song under Search results, where the channel lists it again.
-    public static async Task<T> SaveAsync<T>(ILibraryManager library, Folder parent, ChannelItemInfo info, Action<T> fill, CancellationToken ct) where T : BaseItem, new()
+    public static async Task<T> SaveAsync<T>(ILibraryManager library, Folder parent, ChannelItemInfo info, Action<T> fill, ArtworkCache artwork, CancellationToken ct) where T : BaseItem, new()
     {
         var id = library.GetNewItemId(info.Id + MusicChannel.ChannelName + "16", typeof(T));
         var existing = library.GetItemById(id) as T;
@@ -61,7 +61,7 @@ public sealed class MusicSearch(MusicCatalog catalog, ILibraryManager library, S
         // Generic search groups by this key; a shared NULL would collapse unrelated results.
         item.PresentationUniqueKey = "streamfin-search-" + info.Id;
         fill(item);
-        if (info.ImageUrl is not null && !item.HasImage(ImageType.Primary)) item.SetImagePath(ImageType.Primary, info.ImageUrl);
+        if (!item.HasImage(ImageType.Primary) && await artwork.GetLocalPathAsync(info.ImageUrl, ct) is { } imagePath) item.SetImagePath(ImageType.Primary, imagePath);
         item.OnMetadataChanged();
         if (existing is null) library.CreateItem(item, parent);
         else await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, ct);
@@ -103,7 +103,7 @@ public sealed class MusicSearch(MusicCatalog catalog, ILibraryManager library, S
                 var limit = Math.Clamp(query.Limit ?? 20, 1, 20);
                 var found = new List<SearchResult>();
                 async Task AddAsync<T>(ChannelItemInfo info, Action<T> fill) where T : BaseItem, new()
-                    => found.Add(new SearchResult((await SaveAsync(library, parent, info, fill, timeout.Token)).Id, 80 - found.Count));
+                    => found.Add(new SearchResult((await SaveAsync(library, parent, info, fill, artwork, timeout.Token)).Id, 80 - found.Count));
                 if (Wants(query, BaseItemKind.MusicArtist))
                     foreach (var artist in results.Artists.Take(limit)) await AddAsync<MusicArtist>(MusicChannel.Artist(artist), _ => { });
                 if (Wants(query, BaseItemKind.MusicAlbum))

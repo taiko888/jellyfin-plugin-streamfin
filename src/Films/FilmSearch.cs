@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 namespace StreamFin;
 
 public sealed class FilmSearch(TmdbCatalog catalog, ILibraryManager library, SearchHistory history, IHttpContextAccessor contexts,
-    IAuthorizationContext authorization, ILogger<FilmSearch> logger) : IInternalSearchProvider
+    IAuthorizationContext authorization, ArtworkCache artwork, ILogger<FilmSearch> logger) : IInternalSearchProvider
 {
     // Jellyfin derives channel item IDs from external ID + channel name + "16".
     public const string FolderKey = "search" + FilmChannel.ChannelName + "16";
@@ -80,7 +80,7 @@ public sealed class FilmSearch(TmdbCatalog catalog, ILibraryManager library, Sea
                     // Generic search groups by this key; a shared NULL would collapse unrelated titles.
                     item.PresentationUniqueKey = $"streamfin-search-{film.Kind.ToString().ToLowerInvariant()}-{film.Id}";
                     if (film.Runtime is > 0) item.RunTimeTicks = TimeSpan.FromMinutes(film.Runtime.Value).Ticks;
-                    if (film.Image is not null && !item.HasImage(ImageType.Primary)) item.SetImagePath(ImageType.Primary, film.Image);
+                    if (!item.HasImage(ImageType.Primary) && await artwork.GetLocalPathAsync(film.Image, timeout.Token) is { } imagePath) item.SetImagePath(ImageType.Primary, imagePath);
                     item.OnMetadataChanged();
                     if (existing is null) library.CreateItem(item, parent);
                     else await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, timeout.Token);

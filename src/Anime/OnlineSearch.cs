@@ -14,7 +14,7 @@ namespace StreamFin;
 // Register alongside the internal providers so results merge with the local library.
 // Jellyfin's external-provider path replaces local results whenever it finds a match.
 public sealed class OnlineSearch(AniListCatalog catalog, ILibraryManager library, SearchHistory history, IHttpContextAccessor contexts,
-    IAuthorizationContext authorization, ILogger<OnlineSearch> logger) : IInternalSearchProvider
+    IAuthorizationContext authorization, ArtworkCache artwork, ILogger<OnlineSearch> logger) : IInternalSearchProvider
 {
     public string Name => "StreamFin";
     public MetadataPluginType Type => MetadataPluginType.SearchProvider;
@@ -70,7 +70,7 @@ public sealed class OnlineSearch(AniListCatalog catalog, ILibraryManager library
                     item.ProviderIds = ChannelMetadata.MergeIds(item.ProviderIds, new Dictionary<string, string> { ["Custom"] = $"anifin-series-{anime.Id}" });
                     // Generic search groups series by this persisted key; NULL would collapse unrelated anime.
                     item.PresentationUniqueKey = $"anifin-search-{anime.Id}";
-                    if (anime.Image is not null && !item.HasImage(ImageType.Primary)) item.SetImagePath(ImageType.Primary, anime.Image);
+                    if (!item.HasImage(ImageType.Primary) && await artwork.GetLocalPathAsync(anime.Image, timeout.Token) is { } imagePath) item.SetImagePath(ImageType.Primary, imagePath);
                     item.OnMetadataChanged();
                     if (isNew) library.CreateItem(item, parent);
                     else await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, timeout.Token);

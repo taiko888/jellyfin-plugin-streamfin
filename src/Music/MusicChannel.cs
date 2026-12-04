@@ -18,14 +18,14 @@ namespace StreamFin;
 // Jellyfin keys channel items by external ID, so the scope (where a listing found the item) keeps
 // an album shared by two artists, or a track both searched and played, from moving between folders.
 public sealed class MusicChannel(MusicCatalog catalog, MusicAudio sources, MusicPrefetch prefetch, MusicRadio radio, MusicLibraryStore store, StreamRelay relay, IHttpContextAccessor contexts,
-    IAuthorizationContext authorization, ILibraryManager library, ILogger<MusicChannel> logger)
+    IAuthorizationContext authorization, ILibraryManager library, ArtworkCache artwork, ILogger<MusicChannel> logger)
     : IChannel, IHasCacheKey, IRequiresMediaInfoCallback
 {
     public const string ChannelName = "Music";
     public static bool IsAvailable => Plugin.Instance?.Configuration is { Enabled: true, MusicEnabled: true } && MusicCatalog.Api is not null;
     public string Name => ChannelName;
     public string Description => "StreamFin · Browse the charts or search artists and albums, and stream them in lossless FLAC.";
-    public string DataVersion => "streamfin-music-2-" + MusicCatalog.Fallback + "-" + IsAvailable + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
+    public string DataVersion => "streamfin-music-3-" + MusicCatalog.Fallback + "-" + IsAvailable + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
     public string HomePageUrl => "https://github.com/taiko888/jellyfin-plugin-streamfin";
     public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) => IsAvailable && Guid.TryParse(userId, out var id) && Plugin.Allows(id);
@@ -101,7 +101,7 @@ public sealed class MusicChannel(MusicCatalog catalog, MusicAudio sources, Music
         if (query.UserId != Guid.Empty && !Plugin.Allows(query.UserId)) throw new UnauthorizedAccessException("StreamFin is not enabled for this account.");
         if (!IsAvailable) return Result([]);
         var id = query.FolderId ?? "";
-        try { return await BrowseAsync(id, query.UserId, ct); }
+        try { var result = await BrowseAsync(id, query.UserId, ct); await artwork.PrepareAsync(result.Items, ct); return result; }
         catch (Exception ex) when (ex is ProviderException or HttpRequestException or System.Text.RegularExpressions.RegexMatchTimeoutException or UriFormatException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning("StreamFin music catalog request failed ({ErrorType})", ex.GetType().Name);
