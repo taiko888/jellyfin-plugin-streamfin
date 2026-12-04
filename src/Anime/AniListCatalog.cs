@@ -27,7 +27,7 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
     private static readonly Uri Endpoint = new("https://graphql.anilist.co");
     private static readonly TimeSpan StaleFor = TimeSpan.FromHours(24);
     // ".3" since titles carry score, tags, studios, banner and episode pictures: titles cached without them are fetched again.
-    private string Revision => (Plugin.Instance?.Configuration.CacheRevision ?? 0).ToString(CultureInfo.InvariantCulture) + ".3";
+    private string Revision => (Plugin.Instance?.Configuration.CacheRevision ?? 0).ToString(CultureInfo.InvariantCulture) + ".4";
     private TimeSpan Lifetime => TimeSpan.FromMinutes(Math.Clamp(Plugin.Instance?.Configuration.MetadataCacheMinutes ?? 60, 1, 1440));
     private TimeSpan TitleLifetime => Lifetime < TimeSpan.FromHours(6) ? TimeSpan.FromHours(6) : Lifetime;
     public static bool IsAllowed(Anime anime, bool hideAdult, bool hideEcchi) =>

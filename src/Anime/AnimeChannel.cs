@@ -24,7 +24,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
 {
     public string Name => "Anime";
     public string Description => "StreamFin · Browse anime and stream Japanese audio with English subtitles.";
-    public string DataVersion => "streamfin-10-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
+    public string DataVersion => "streamfin-11-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
     public string HomePageUrl => "https://github.com/taiko888/jellyfin-plugin-streamfin";
     public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) => Guid.TryParse(userId, out var id) && Plugin.Allows(id);
@@ -277,16 +277,34 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
         }
         else if (AnimeSamaSource.SeasonNumber(id) is { } number)
         {
-            try { if (await catalog.SeasonAsync(anime, number, numbers.Count, last, ct) is { } entry) (own, malId) = (entry.Images, entry.MalId); }
-            catch (Exception ex) when (ex is ProviderException or HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested) { }
+            try
+            {
+                var entry = await catalog.SeasonAsync(anime, number, numbers.Count, last, ct);
+                if (entry is not null) (own, malId) = (entry.Images, entry.MalId);
+                logger.LogDebug(
+                    "StreamFin episode artwork: anime {AnimeId}, provider {Provider}, source season {SourceSeason}, episode count {EpisodeCount}, last episode {LastEpisode}, AniList season {AniListSeasonId}, MAL id {MalId}, images {ImageCount}",
+                    anime.Id, provider, number, numbers.Count, last, entry?.Id, malId, own?.Count ?? 0);
+            }
+            catch (Exception ex) when (ex is ProviderException or HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                logger.LogDebug("StreamFin episode artwork lookup failed for anime {AnimeId}, provider {Provider}, season {SourceSeason} ({ErrorType})",
+                    anime.Id, provider, number, ex.GetType().Name);
+            }
         }
-        if (malId is not { } mal || numbers.All(n => own is not null && own.ContainsKey(n))) return own;
+        if (malId is not { } mal || numbers.All(n => own is not null && own.ContainsKey(n)))
+        {
+            logger.LogDebug("StreamFin episode artwork coverage: anime {AnimeId}, provider {Provider}, episodes {EpisodeCount}, pictures {ImageCount}",
+                anime.Id, provider, numbers.Count, own?.Count ?? 0);
+            return own;
+        }
         try
         {
             var extra = await kitsu.EpisodeImagesAsync(mal, last, ct);
             if (extra.Count == 0) return own;
             var merged = new Dictionary<int, string>(extra);
             if (own is not null) foreach (var pair in own) merged[pair.Key] = pair.Value;
+            logger.LogDebug("StreamFin episode artwork merged: anime {AnimeId}, provider {Provider}, source MAL id {MalId}, AniList pictures {AniListCount}, Kitsu pictures {KitsuCount}, total {TotalCount}",
+                anime.Id, provider, mal, own?.Count ?? 0, extra.Count, merged.Count);
             return merged;
         }
         catch (Exception ex) when (ex is ProviderException or HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested) { return own; }
