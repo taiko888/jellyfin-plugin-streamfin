@@ -12,7 +12,7 @@ namespace StreamFin;
 // Instant Mix on a StreamFin artist, album or song plays the artist's radio. Jellyfin's own mix only knows the local
 // library, and its artist pages show albums only, so the Radio folder is unreachable there. The songs come from
 // listing that folder through the channel manager, which makes them real items any client can play.
-public sealed class MusicMix(ILibraryManager library, IChannelManager channels, IDtoService dtos, MusicCatalog catalog, MusicRadio radio)
+public sealed class MusicMix(ILibraryManager library, IChannelManager channels, IDtoService dtos, MusicCatalog catalog, MusicRadio radio, ArtworkCache artwork)
 {
     private Guid ChannelId => library.GetNewItemId("Channel " + MusicChannel.ChannelName, typeof(Channel));
 
@@ -39,7 +39,7 @@ public sealed class MusicMix(ILibraryManager library, IChannelManager channels, 
         {
             // An album or song found by search has no artist folder yet; it joins Search results, as a search for it would.
             var folder = library.GetItemById(library.GetNewItemId($"artist/{artist.Id}{MusicChannel.ChannelName}16", typeof(MusicArtist))) as Folder
-                ?? await MusicSearch.SaveAsync<MusicArtist>(library, MusicSearch.Folder(library, channel), MusicChannel.Artist(page), _ => { }, ct);
+                ?? await MusicSearch.SaveAsync<MusicArtist>(library, MusicSearch.Folder(library, channel), MusicChannel.Artist(page), _ => { }, artwork, ct);
             var children = (await channels.GetChannelItemsInternal(new InternalItemsQuery(user) { Parent = folder, ChannelIds = [ChannelId] }, new Progress<double>(), ct)).Items;
             async Task<BaseItem[]> SongsAsync(string id) => children.FirstOrDefault(c => c.ExternalId == id) is Folder mix
                 ? (await channels.GetChannelItemsInternal(new InternalItemsQuery(user) { Parent = mix, ChannelIds = [ChannelId] }, new Progress<double>(), ct)).Items.Where(s => s is Audio).ToArray()
