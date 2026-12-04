@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using MediaBrowser.Model.Channels;
+using MediaBrowser.Controller.Channels;
 using Microsoft.Extensions.Logging;
 
 namespace StreamFin;
