@@ -119,7 +119,7 @@ public static class ChannelMetadata
     {
         if (string.IsNullOrWhiteSpace(url) || IsRemoteImage(url)) return false;
         if (item.HasImage(type) && item.GetImageInfo(type, 0)?.Path is { } current && File.Exists(current)) return false;
-        item.SetImagePath(type, url);
+        item.SetImage(new ItemImageInfo { Path = url, Type = type }, 0);
         return true;
     }
 
@@ -128,7 +128,7 @@ public static class ChannelMetadata
     {
         if (string.IsNullOrWhiteSpace(url) || IsRemoteImage(url)) return false;
         if (item.HasImage(type) && item.GetImageInfo(type, 0)?.Path == url) return false;
-        item.SetImagePath(type, url);
+        item.SetImage(new ItemImageInfo { Path = url, Type = type }, 0);
         return true;
     }
 
