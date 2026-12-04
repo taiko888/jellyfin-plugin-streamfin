@@ -111,10 +111,17 @@ static class MetadataChecks
         var saved = new MediaBrowser.Controller.Entities.Movies.Movie { Tags = ["StreamFin", "Streamable"] };
         saved.ProviderIds["Custom"] = "streamfin-movie-27205";
         var changed = ChannelMetadata.Plan(saved, item, new Artwork(Backdrop: Path.Combine(Path.GetTempPath(), "streamfin-test-backdrop.jpg"), Logo: "http://insecure.example/logo.png"));
-        Check(changed && saved.CommunityRating == 8.4f && saved.OfficialRating == "PG-13" && saved.Genres.SequenceEqual(["Action"]) && saved.Tags.Contains("Streamable")
-            && saved.ProviderIds["Imdb"] == "tt1375666" && saved.ProviderIds["Custom"] == "streamfin-movie-27205" && saved.HasImage(ImageType.Backdrop) && !saved.HasImage(ImageType.Logo)
-            && !ChannelMetadata.AddImage(saved, ImageType.Thumb, "https://image.tmdb.org/t/p/w1280/remote.jpg") && !saved.HasImage(ImageType.Thumb),
-            "a saved movie is brought up to date in place, keeps its tags and ids, accepts local pictures and rejects remote URLs");
+        Check(changed, "metadata: saved movie reports changes");
+        Check(saved.CommunityRating == 8.4f, "metadata: community rating copied");
+        Check(saved.OfficialRating == "PG-13", "metadata: official rating copied");
+        Check(saved.Genres.SequenceEqual(["Action"]), "metadata: genres copied");
+        Check(saved.Tags.Contains("Streamable"), "metadata: existing tags preserved");
+        Check(saved.ProviderIds.TryGetValue("Imdb", out var imdb) && imdb == "tt1375666", "metadata: IMDb id copied");
+        Check(saved.ProviderIds.TryGetValue("Custom", out var custom) && custom == "streamfin-movie-27205", "metadata: custom id preserved");
+        Check(saved.GetImages(ImageType.Backdrop).Any(), "metadata: local backdrop stored");
+        Check(!saved.HasImage(ImageType.Logo), "metadata: remote HTTP logo rejected");
+        Check(!ChannelMetadata.AddImage(saved, ImageType.Thumb, "https://image.tmdb.org/t/p/w1280/remote.jpg"), "metadata: remote HTTPS image rejected");
+        Check(!saved.HasImage(ImageType.Thumb), "metadata: remote thumbnail not stored");
         Check(!ChannelMetadata.Plan(saved, item, new Artwork(Backdrop: "https://image.tmdb.org/t/p/w1280/other.jpg")), "a second pass changes nothing and keeps the first backdrop");
         Check(ChannelMetadata.TypeFor(new ChannelItemInfo { Type = ChannelItemType.Folder, FolderType = ChannelFolderType.Season }) == typeof(MediaBrowser.Controller.Entities.TV.Season)
             && ChannelMetadata.TypeFor(new ChannelItemInfo { Type = ChannelItemType.Media, ContentType = ChannelMediaContentType.Movie }) == typeof(MediaBrowser.Controller.Entities.Movies.Movie),
