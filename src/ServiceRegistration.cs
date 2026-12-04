@@ -13,6 +13,7 @@ public sealed class ServiceRegistration : IPluginServiceRegistrator
         services.AddHttpContextAccessor();
         services.AddSingleton<SafeHttp>();
         services.AddSingleton<AniListCatalog>();
+        services.AddSingleton<KitsuCatalog>();
         services.AddSingleton<TmdbCatalog>();
         services.AddSingleton<CatalogWarmer>();
         services.AddSingleton<FlixSource>();

@@ -196,7 +196,7 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
     // them "Episode 5 - Name". A number listed twice (two seasons mixed in one list) is left out rather than guessed,
     // and so is a picture from any host but the few that serve these; Jellyfin downloads whatever address it is given.
     private static readonly Regex EpisodeTitle = new(@"\A\s*(?:episode|ep\.?)\s*(\d{1,4})(?!\d|\.\d)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-    private static readonly string[] EpisodeImageHosts = ["crunchyroll.com", "anilist.co"];
+    private static readonly string[] EpisodeImageHosts = ["crunchyroll.com", "anilist.co", "kitsu.app", "kitsu.io"];
     public static bool IsEpisodeImage(Uri uri) => uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
         && EpisodeImageHosts.Any(host => uri.Host.Equals(host, StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith("." + host, StringComparison.OrdinalIgnoreCase));
     public static IReadOnlyDictionary<int, string>? EpisodeImages(JsonElement node)
@@ -218,6 +218,76 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
         foreach (var number in repeated) found.Remove(number);
         return found.Count > 0 ? found : null;
     }
+    // A show's seasons are separate AniList titles joined by prequel and sequel links, while Anime-Sama lists them all under
+    // one title. This follows those links (television seasons only, at most MaxSeasonHops titles) so that "Saison 2" can
+    // take the pictures of the second title, not the first one's.
+    private const int MaxSeasonHops = 8;
+    private static string? StringOf(JsonElement e, string key) => e.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    public static SeasonEntry ParseSeason(JsonElement node)
+    {
+        int? Related(string type)
+        {
+            if (!node.TryGetProperty("relations", out var relations) || relations.ValueKind != JsonValueKind.Object
+                || !relations.TryGetProperty("edges", out var edges) || edges.ValueKind != JsonValueKind.Array) return null;
+            foreach (var edge in edges.EnumerateArray())
+            {
+                if (edge.ValueKind != JsonValueKind.Object || StringOf(edge, "relationType") != type
+                    || !edge.TryGetProperty("node", out var other) || other.ValueKind != JsonValueKind.Object
+                    || StringOf(other, "type") != "ANIME" || StringOf(other, "format") != "TV"
+                    || !other.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var found)) continue;
+                return found;
+            }
+            return null;
+        }
+        int? total = node.TryGetProperty("episodes", out var episodes) && episodes.ValueKind == JsonValueKind.Number && episodes.TryGetInt32(out var n) ? n : null;
+        int? mal = node.TryGetProperty("idMal", out var malNumber) && malNumber.ValueKind == JsonValueKind.Number && malNumber.TryGetInt32(out var malId) ? malId : null;
+        return new SeasonEntry(node.GetProperty("id").GetInt32(), mal, total, StringOf(node, "status") == "FINISHED", EpisodeImages(node), Related("PREQUEL"), Related("SEQUEL"));
+    }
+
+    public async Task<IReadOnlyList<SeasonEntry>> SeasonsAsync(int id, CancellationToken ct)
+    {
+        if (id <= 0) throw new ProviderException("Invalid anime identifier.");
+        if (cache.TryGetValue<IReadOnlyList<SeasonEntry>>($"{Revision}/seasons/{id}", out var known)) return known!;
+        var seen = new HashSet<int>();
+        async Task<SeasonEntry> Load(int entryId)
+        {
+            seen.Add(entryId);
+            using var document = await QueryAsync("query($id:Int){Media(id:$id,type:ANIME){id idMal episodes status streamingEpisodes{title thumbnail} relations{edges{relationType node{id type format}}}}}", new { id = entryId }, ct);
+            var node = document.RootElement.GetProperty("data").GetProperty("Media");
+            if (node.ValueKind != JsonValueKind.Object) throw new ProviderException("This title is unavailable.");
+            return ParseSeason(node);
+        }
+        var current = await Load(id);
+        var chain = new List<SeasonEntry> { current };
+        for (var entry = current; entry.Prequel is { } before && !seen.Contains(before) && seen.Count < MaxSeasonHops;)
+        {
+            entry = await Load(before);
+            chain.Insert(0, entry);
+        }
+        for (var entry = current; entry.Sequel is { } after && !seen.Contains(after) && seen.Count < MaxSeasonHops;)
+        {
+            entry = await Load(after);
+            chain.Add(entry);
+        }
+        IReadOnlyList<SeasonEntry> result = chain;
+        Store("seasons/" + id, result, TitleLifetime);
+        return result;
+    }
+
+    // The title of the numbered season of the show this title belongs to, or none when that season cannot be told with
+    // confidence: no such title in the chain, or one whose length is not the length of the season on the site.
+    public async Task<SeasonEntry?> SeasonAsync(Anime anime, int season, int count, int last, CancellationToken ct)
+    {
+        if (season < 1) return null;
+        var chain = await SeasonsAsync(anime.Id, ct);
+        return season <= chain.Count && Fits(chain[season - 1], count, last) ? chain[season - 1] : null;
+    }
+
+    // A season that AniList counts differently (a split cour, a recap) has another number of episodes than the site's one.
+    public static bool Fits(SeasonEntry entry, int count, int last)
+        => entry.Episodes is not { } total || (last <= total + 1 && (!entry.Finished || Math.Abs(count - total) <= 1));
+
     // Refreshing what is already shown waits while fewer than a fifth of the minute's calls are left.
     private bool Spare => budget.Free(DateTime.UtcNow) > 5;
     private static void Refused(ILogger logger, Exception ex) => logger.LogInformation("StreamFin anime: refreshing a page in the background failed ({ErrorType})", ex.GetType().Name);
@@ -229,6 +299,8 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
         cache.Dispose();
     }
 }
+
+public sealed record SeasonEntry(int Id, int? MalId, int? Episodes, bool Finished, IReadOnlyDictionary<int, string>? Images, int? Prequel, int? Sequel);
 
 // A sliding window of request slots. Reserve hands out the next free slot and reports how
 // long the caller must wait for it, or null without reserving when that exceeds maxWait.

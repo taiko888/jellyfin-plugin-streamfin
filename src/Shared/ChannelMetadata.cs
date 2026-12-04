@@ -13,14 +13,14 @@ namespace StreamFin;
 
 // The wide pictures a title has besides its poster. A channel listing carries one image only (Jellyfin saves it as
 // Primary), so these are kept by item id when the listing is built and added to the saved item afterwards.
-public sealed record Artwork(string? Backdrop = null, string? Logo = null, string? Banner = null);
+public sealed record Artwork(string? Backdrop = null, string? Logo = null, string? Banner = null, string? Primary = null);
 
 public static class ArtworkStore
 {
     private static readonly MemoryCache Known = new(new MemoryCacheOptions { SizeLimit = 20000 });
     public static void Set(string id, Artwork art)
     {
-        if (art.Backdrop is null && art.Logo is null && art.Banner is null) return;
+        if (art.Backdrop is null && art.Logo is null && art.Banner is null && art.Primary is null) return;
         Known.Set(id, art, new MemoryCacheEntryOptions { Size = 1, SlidingExpiration = TimeSpan.FromHours(6) });
     }
     public static Artwork? Get(string id) => Known.TryGetValue<Artwork>(id, out var art) ? art : null;
@@ -102,6 +102,8 @@ public static class ChannelMetadata
             changed |= AddImage(item, ImageType.Logo, art.Logo);
             changed |= AddImage(item, ImageType.Banner, art.Banner);
             changed |= AddImage(item, ImageType.Thumb, art.Backdrop);
+            // The main picture is replaced, not only added: a saved episode may hold a wrong one from an earlier listing.
+            changed |= ReplaceImage(item, ImageType.Primary, art.Primary);
         }
         return changed;
     }
@@ -110,6 +112,15 @@ public static class ChannelMetadata
     public static bool AddImage(BaseItem item, ImageType type, string? url)
     {
         if (string.IsNullOrWhiteSpace(url) || item.HasImage(type) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return false;
+        item.SetImagePath(type, url);
+        return true;
+    }
+
+    // The picture the listing now gives, in place of a different one the item has; only over https.
+    public static bool ReplaceImage(BaseItem item, ImageType type, string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return false;
+        if (item.HasImage(type) && item.GetImageInfo(type, 0)?.Path == url) return false;
         item.SetImagePath(type, url);
         return true;
     }

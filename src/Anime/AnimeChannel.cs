@@ -18,7 +18,7 @@ using MediaBrowser.Model.Drawing;
 
 namespace StreamFin;
 
-public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources, StreamRelay relay,
+public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, SourceRegistry sources, StreamRelay relay,
     IHttpContextAccessor contexts, IAuthorizationContext authorization, ILibraryManager library, ILogger<AnimeChannel> logger)
     : IChannel, IHasCacheKey, IRequiresMediaInfoCallback
 {
@@ -258,8 +258,38 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
         }
     }
 
-    private static string? EpisodeImage(Anime anime, decimal number)
-        => anime.EpisodeImages is { } images && number is > 0 and < 10000 && number == decimal.Truncate(number) && images.TryGetValue((int)number, out var url) ? url : null;
+    private static string? EpisodeImage(IReadOnlyDictionary<int, string>? images, decimal number)
+        => images is not null && number is > 0 and < 10000 && number == decimal.Truncate(number) && images.TryGetValue((int)number, out var url) ? url : null;
+
+    // The picture of each episode, by number. AniList's come first; where it has none, Kitsu fills the gaps. Anime-Sama lists
+    // every season of a show under one AniList title, so its seasons take the pictures of the matching AniList title (season 2
+    // is not the first title's episodes again). Other sites list this title's own episodes.
+    private async Task<IReadOnlyDictionary<int, string>?> EpisodeImagesAsync(Anime anime, string sourceId, IReadOnlyCollection<int> numbers, CancellationToken ct)
+    {
+        var (provider, id) = SourceRegistry.Split(sourceId);
+        var last = numbers.Count == 0 ? 0 : numbers.Max();
+        IReadOnlyDictionary<int, string>? own = null;
+        int? malId = null;
+        if (!AnimeSamaSource.IsAnimeSama(provider))
+        {
+            if (anime.AvailableEpisodes is not { } available || last <= available + 1) (own, malId) = (anime.EpisodeImages, anime.MalId);
+        }
+        else if (AnimeSamaSource.SeasonNumber(id) is { } number)
+        {
+            try { if (await catalog.SeasonAsync(anime, number, numbers.Count, last, ct) is { } entry) (own, malId) = (entry.Images, entry.MalId); }
+            catch (Exception ex) when (ex is ProviderException or HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested) { }
+        }
+        if (malId is not { } mal || numbers.All(n => own is not null && own.ContainsKey(n))) return own;
+        try
+        {
+            var extra = await kitsu.EpisodeImagesAsync(mal, last, ct);
+            if (extra.Count == 0) return own;
+            var merged = new Dictionary<int, string>(extra);
+            if (own is not null) foreach (var pair in own) merged[pair.Key] = pair.Value;
+            return merged;
+        }
+        catch (Exception ex) when (ex is ProviderException or HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested) { return own; }
+    }
 
     private async Task<ChannelItemResult> EpisodesAsync(string scope, Anime anime, string sourceId, CancellationToken ct)
     {
@@ -269,13 +299,15 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
         var name = sources.Name(sourceId);
         // The season listing has already numbered this source (Season 1 or "Also on" 101+); episodes follow it.
         var season = (library.GetItemById(library.GetNewItemId($"source/{scope}/{anime.Id}/{sourceId}Anime16", typeof(Season))) as Season)?.IndexNumber ?? 1;
+        var whole = episodes.Where(e => e.Number > 0 && e.Number < 10000 && e.Number == decimal.Truncate(e.Number)).Select(e => (int)e.Number).ToArray();
+        var pictures = await EpisodeImagesAsync(anime, sourceId, whole, ct);
         return Result(episodes.Select(episode => new ChannelItemInfo
         {
             Id = $"episode/{scope}/{anime.Id}/{SourceRegistry.Key(provider, episode.Id)}",
             Name = $"{episode.Number.ToString(CultureInfo.InvariantCulture)} · {episode.Title}",
             SeriesName = anime.Title, Type = ChannelItemType.Media, MediaType = ChannelMediaType.Video,
             // The episode's own picture when AniList has one; else the banner, which fits a wide card better than the poster.
-            ContentType = ChannelMediaContentType.Episode, ImageUrl = EpisodeImage(anime, episode.Number) ?? anime.Banner ?? anime.Image,
+            ContentType = ChannelMediaContentType.Episode, ImageUrl = EpisodeImage(pictures, episode.Number) ?? anime.Banner ?? anime.Image,
             Overview = AnimeSamaSource.IsAnimeSama(provider) ? $"{AnimeSamaSource.Describe(provider)} · {name}"
                 : provider == "zoko" ? $"Japanese audio · English subtitles (selectable) · {name}" : $"Japanese audio · English subtitles (embedded in the video) · {name}",
             IndexNumber = episode.Number == decimal.Truncate(episode.Number) ? (int)episode.Number : null,
@@ -283,7 +315,13 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
             RunTimeTicks = anime.Duration is > 0 ? TimeSpan.FromMinutes(anime.Duration.Value).Ticks : null,
             // The AniFin provider key predates the rename; watch state is matched on it.
             Tags = ["StreamFin"], ProviderIds = new Dictionary<string, string> { ["AniFinEpisode"] = SourceRegistry.Key(provider, episode.Id) }
-        }).Select(item => { Describe(anime, item, banner: false); return item; }));
+        }).Select(item =>
+        {
+            Describe(anime, item, banner: false);
+            // Saved episodes are brought to this picture too: an earlier listing may have given them another season's.
+            if (item.ImageUrl is { } picture) ArtworkStore.Set(item.Id, new Artwork(Primary: picture));
+            return item;
+        }));
     }
 
     public async Task<IEnumerable<MediaSourceInfo>> GetChannelItemMediaInfo(string id, CancellationToken ct)
