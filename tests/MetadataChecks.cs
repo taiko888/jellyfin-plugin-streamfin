@@ -110,7 +110,8 @@ static class MetadataChecks
 
         var saved = new MediaBrowser.Controller.Entities.Movies.Movie { Tags = ["StreamFin", "Streamable"] };
         saved.ProviderIds["Custom"] = "streamfin-movie-27205";
-        var changed = ChannelMetadata.Plan(saved, item, new Artwork(Backdrop: Path.Combine(Path.GetTempPath(), "streamfin-test-backdrop.jpg"), Logo: "http://insecure.example/logo.png"));
+        var localBackdrop = Path.Combine(Path.GetTempPath(), "streamfin-test-backdrop.jpg");
+        var changed = ChannelMetadata.Plan(saved, item, new Artwork(Backdrop: localBackdrop, Logo: "http://insecure.example/logo.png"));
         Check(changed, "metadata: saved movie reports changes");
         Check(saved.CommunityRating == 8.4f, "metadata: community rating copied");
         Check(saved.OfficialRating == "PG-13", "metadata: official rating copied");
@@ -120,8 +121,9 @@ static class MetadataChecks
         Check(saved.ProviderIds.TryGetValue("Custom", out var custom) && custom == "streamfin-movie-27205", "metadata: custom id preserved");
         Check(saved.GetImages(ImageType.Backdrop).Any(), "metadata: local backdrop stored");
         Check(!saved.HasImage(ImageType.Logo), "metadata: remote HTTP logo rejected");
+        Check(saved.GetImageInfo(ImageType.Thumb, 0)?.Path == localBackdrop, "metadata: local backdrop is also used as the thumbnail");
         Check(!ChannelMetadata.AddImage(saved, ImageType.Thumb, "https://image.tmdb.org/t/p/w1280/remote.jpg"), "metadata: remote HTTPS image rejected");
-        Check(!saved.HasImage(ImageType.Thumb), "metadata: remote thumbnail not stored");
+        Check(saved.GetImageInfo(ImageType.Thumb, 0)?.Path == localBackdrop, "metadata: remote thumbnail does not replace the local thumbnail");
         Check(!ChannelMetadata.Plan(saved, item, new Artwork(Backdrop: "https://image.tmdb.org/t/p/w1280/other.jpg")), "a second pass changes nothing and keeps the first backdrop");
         Check(ChannelMetadata.TypeFor(new ChannelItemInfo { Type = ChannelItemType.Folder, FolderType = ChannelFolderType.Season }) == typeof(MediaBrowser.Controller.Entities.TV.Season)
             && ChannelMetadata.TypeFor(new ChannelItemInfo { Type = ChannelItemType.Media, ContentType = ChannelMediaContentType.Movie }) == typeof(MediaBrowser.Controller.Entities.Movies.Movie),
