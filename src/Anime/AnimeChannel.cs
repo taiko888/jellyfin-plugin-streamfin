@@ -24,7 +24,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
 {
     public string Name => "Anime";
     public string Description => "StreamFin · Browse anime and stream Japanese audio with English subtitles.";
-    public string DataVersion => "streamfin-12-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
+    public string DataVersion => "streamfin-13-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
     public string HomePageUrl => "https://github.com/taiko888/jellyfin-plugin-streamfin";
     public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) => Guid.TryParse(userId, out var id) && Plugin.Allows(id);
@@ -177,6 +177,11 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
             if (!AniListCatalog.IsAllowed(anime)) throw new ProviderException("This title is hidden by the content filter.");
             var items = new List<ChannelItemInfo>();
             var position = 0;
+            // Every Anime-Sama season used to receive anime.Image here, so all season folders
+            // displayed the same parent-series poster. Resolve the season chain once and use
+            // the matching AniList title's own cover for each numbered season.
+            var animeSama = AnimeSamaSource.IsAnimeSama(langProvider);
+            var seasonEntries = animeSama ? await catalog.SeasonsAsync(anime.Id, ct) : Array.Empty<SeasonEntry>();
             foreach (var match in (await sources.SearchAsync(anime, ct)).Where(m => m.Id == langProvider))
             {
                 var grouped = match.Titles.Any(t => SourceRegistry.IsExact(t, anime));
@@ -191,8 +196,11 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
                         isSama ? AnimeSamaSource.Describe(match.Id) : "Japanese audio with English subtitles.");
                     item.FolderType = ChannelFolderType.Season;
                     // Season numbers are per language: Saison 3 is 3, films and OAVs follow the numbered seasons.
-                    item.IndexNumber = isSama ? AnimeSamaSource.SeasonNumber(candidate.Id) ?? 100 + position : position;
-                    item.ImageUrl = anime.Image;
+                    var seasonNumber = isSama ? AnimeSamaSource.SeasonNumber(candidate.Id) : null;
+                    item.IndexNumber = seasonNumber ?? (isSama ? 100 + position : position);
+                    item.ImageUrl = seasonNumber is { } number
+                        ? AniListCatalog.SeasonCover(seasonEntries, number) ?? anime.Image
+                        : anime.Image;
                     items.Add(item);
                 }
             }

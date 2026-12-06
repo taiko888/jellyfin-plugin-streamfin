@@ -277,6 +277,11 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
         return result;
     }
 
+    // The cover shown on an Anime-Sama season folder. Unlike the series cover, this belongs to
+    // the corresponding entry in the AniList prequel/sequel chain.
+    public static string? SeasonCover(IReadOnlyList<SeasonEntry> seasons, int season)
+        => season > 0 && season <= seasons.Count ? seasons[season - 1].Cover : null;
+
     // The title of the numbered season of the show this title belongs to, or none when that season cannot be told with
     // confidence: no such title in the chain, or one whose length is not the length of the season on the site.
     public async Task<SeasonEntry?> SeasonAsync(Anime anime, int season, int count, int last, CancellationToken ct)
