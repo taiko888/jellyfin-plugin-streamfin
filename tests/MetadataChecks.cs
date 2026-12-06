@@ -51,6 +51,13 @@ static class MetadataChecks
         var seasonEntry = AniListCatalog.ParseSeason(seasonNode.RootElement);
         Check(seasonEntry is { Id: 2, Episodes: 13, Finished: true, Prequel: 1, Sequel: 3, Cover: "https://s4.anilist.co/s2-cover.jpg" } && seasonEntry.Images![1].EndsWith("s2.jpg"),
             "a season knows its television prequel and sequel (not a film) and its own episode pictures");
+        var seasonOne = seasonEntry with { Id = 1, Cover = "https://s4.anilist.co/s1-cover.jpg" };
+        var seasonThree = seasonEntry with { Id = 3, Cover = "https://s4.anilist.co/s3-cover.jpg" };
+        Check(AniListCatalog.SeasonCover([seasonOne, seasonEntry, seasonThree], 1) == "https://s4.anilist.co/s1-cover.jpg"
+            && AniListCatalog.SeasonCover([seasonOne, seasonEntry, seasonThree], 2) == "https://s4.anilist.co/s2-cover.jpg"
+            && AniListCatalog.SeasonCover([seasonOne, seasonEntry, seasonThree], 3) == "https://s4.anilist.co/s3-cover.jpg"
+            && AniListCatalog.SeasonCover([seasonOne, seasonEntry, seasonThree], 4) is null,
+            "Anime-Sama season folders receive their own AniList season cover instead of the same series poster");
         Check(AniListCatalog.Fits(seasonEntry, 13, 13) && AniListCatalog.Fits(seasonEntry, 12, 12) && !AniListCatalog.Fits(seasonEntry, 25, 25),
             "a season's pictures are used only when the site's season has about as many episodes");
         using var kitsuMapping = JsonDocument.Parse("""{"data":[{"id":"1","type":"mappings"}],"included":[{"id":"../x","type":"anime"},{"id":"11061","type":"anime"}]}""");
