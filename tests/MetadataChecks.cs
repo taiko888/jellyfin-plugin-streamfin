@@ -42,14 +42,14 @@ static class MetadataChecks
         Check(shots is { Count: 2 } && shots[1] == "https://img1.ak.crunchyroll.com/i/1.jpg" && shots[6] == "https://s4.anilist.co/6.jpg",
             "episode pictures are kept by number; foreign hosts, plain http, repeated numbers, fractions and untitled entries are dropped");
         using var seasonNode = JsonDocument.Parse("""
-            {"id":2,"episodes":13,"status":"FINISHED","streamingEpisodes":[{"title":"Episode 1","thumbnail":"https://img1.ak.crunchyroll.com/i/s2.jpg"}],
+            {"id":2,"episodes":13,"status":"FINISHED","coverImage":{"large":"https://s4.anilist.co/s2-cover.jpg"},"streamingEpisodes":[{"title":"Episode 1","thumbnail":"https://img1.ak.crunchyroll.com/i/s2.jpg"}],
              "relations":{"edges":[
                {"relationType":"PREQUEL","node":{"id":1,"type":"ANIME","format":"TV"}},
                {"relationType":"SEQUEL","node":{"id":9,"type":"ANIME","format":"MOVIE"}},
                {"relationType":"SEQUEL","node":{"id":3,"type":"ANIME","format":"TV"}}]}}
             """);
         var seasonEntry = AniListCatalog.ParseSeason(seasonNode.RootElement);
-        Check(seasonEntry is { Id: 2, Episodes: 13, Finished: true, Prequel: 1, Sequel: 3 } && seasonEntry.Images![1].EndsWith("s2.jpg"),
+        Check(seasonEntry is { Id: 2, Episodes: 13, Finished: true, Prequel: 1, Sequel: 3, Cover: "https://s4.anilist.co/s2-cover.jpg" } && seasonEntry.Images![1].EndsWith("s2.jpg"),
             "a season knows its television prequel and sequel (not a film) and its own episode pictures");
         Check(AniListCatalog.Fits(seasonEntry, 13, 13) && AniListCatalog.Fits(seasonEntry, 12, 12) && !AniListCatalog.Fits(seasonEntry, 25, 25),
             "a season's pictures are used only when the site's season has about as many episodes");
