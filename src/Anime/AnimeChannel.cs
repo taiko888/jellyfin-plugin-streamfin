@@ -24,7 +24,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
 {
     public string Name => "Anime";
     public string Description => "StreamFin · Browse anime and stream Japanese audio with English subtitles.";
-    public string DataVersion => "streamfin-11-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
+    public string DataVersion => "streamfin-12-" + SourceRegistry.CacheKey + "-" + AniListCatalog.PolicyKey + "-" + (Plugin.Instance?.Configuration.CacheRevision ?? 0);
     public string HomePageUrl => "https://github.com/taiko888/jellyfin-plugin-streamfin";
     public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) => Guid.TryParse(userId, out var id) && Plugin.Allows(id);
@@ -271,6 +271,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
         var last = numbers.Count == 0 ? 0 : numbers.Max();
         IReadOnlyDictionary<int, string>? own = null;
         int? malId = null;
+        string? seasonCover = null;
         if (!AnimeSamaSource.IsAnimeSama(provider))
         {
             if (anime.AvailableEpisodes is not { } available || last <= available + 1) (own, malId) = (anime.EpisodeImages, anime.MalId);
@@ -280,7 +281,7 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
             try
             {
                 var entry = await catalog.SeasonAsync(anime, number, numbers.Count, last, ct);
-                if (entry is not null) (own, malId) = (entry.Images, entry.MalId);
+                if (entry is not null) { (own, malId) = (entry.Images, entry.MalId); seasonCover = entry.Cover; }
                 logger.LogDebug(
                     "StreamFin episode artwork: anime {AnimeId}, provider {Provider}, source season {SourceSeason}, episode count {EpisodeCount}, last episode {LastEpisode}, AniList season {AniListSeasonId}, MAL id {MalId}, images {ImageCount}",
                     anime.Id, provider, number, numbers.Count, last, entry?.Id, malId, own?.Count ?? 0);
@@ -295,19 +296,33 @@ public sealed class AnimeChannel(AniListCatalog catalog, KitsuCatalog kitsu, Sou
         {
             logger.LogDebug("StreamFin episode artwork coverage: anime {AnimeId}, provider {Provider}, episodes {EpisodeCount}, pictures {ImageCount}",
                 anime.Id, provider, numbers.Count, own?.Count ?? 0);
-            return own;
+            return AddSeasonFallback(own, numbers, seasonCover);
         }
         try
         {
             var extra = await kitsu.EpisodeImagesAsync(mal, last, ct);
-            if (extra.Count == 0) return own;
             var merged = new Dictionary<int, string>(extra);
             if (own is not null) foreach (var pair in own) merged[pair.Key] = pair.Value;
             logger.LogDebug("StreamFin episode artwork merged: anime {AnimeId}, provider {Provider}, source MAL id {MalId}, AniList pictures {AniListCount}, Kitsu pictures {KitsuCount}, total {TotalCount}",
                 anime.Id, provider, mal, own?.Count ?? 0, extra.Count, merged.Count);
-            return merged;
+            return AddSeasonFallback(merged, numbers, seasonCover);
         }
-        catch (Exception ex) when (ex is ProviderException or HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested) { return own; }
+        catch (Exception ex) when (ex is ProviderException or HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            return AddSeasonFallback(own, numbers, seasonCover);
+        }
+    }
+
+    // If AniList/Kitsu has no episode still, use this AniList season's own cover rather than
+    // the parent show's banner. This keeps season 2 cards from inheriting season 1/show art.
+    private static IReadOnlyDictionary<int, string>? AddSeasonFallback(
+        IReadOnlyDictionary<int, string>? pictures, IReadOnlyCollection<int> numbers, string? cover)
+    {
+        if (string.IsNullOrWhiteSpace(cover)) return pictures;
+        var result = pictures is null ? new Dictionary<int, string>() : pictures.ToDictionary(pair => pair.Key, pair => pair.Value);
+        foreach (var number in numbers)
+            if (!result.ContainsKey(number)) result[number] = cover;
+        return result.Count > 0 ? result : pictures;
     }
 
     private async Task<ChannelItemResult> EpisodesAsync(string scope, Anime anime, string sourceId, CancellationToken ct)

@@ -27,7 +27,7 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
     private static readonly Uri Endpoint = new("https://graphql.anilist.co");
     private static readonly TimeSpan StaleFor = TimeSpan.FromHours(24);
     // ".3" since titles carry score, tags, studios, banner and episode pictures: titles cached without them are fetched again.
-    private string Revision => (Plugin.Instance?.Configuration.CacheRevision ?? 0).ToString(CultureInfo.InvariantCulture) + ".4";
+    private string Revision => (Plugin.Instance?.Configuration.CacheRevision ?? 0).ToString(CultureInfo.InvariantCulture) + ".5";
     private TimeSpan Lifetime => TimeSpan.FromMinutes(Math.Clamp(Plugin.Instance?.Configuration.MetadataCacheMinutes ?? 60, 1, 1440));
     private TimeSpan TitleLifetime => Lifetime < TimeSpan.FromHours(6) ? TimeSpan.FromHours(6) : Lifetime;
     public static bool IsAllowed(Anime anime, bool hideAdult, bool hideEcchi) =>
@@ -240,9 +240,11 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
             }
             return null;
         }
+        var cover = node.TryGetProperty("coverImage", out var coverNode) && coverNode.ValueKind == JsonValueKind.Object ? StringOf(coverNode, "large") : null;
+        if (!Uri.TryCreate(cover, UriKind.Absolute, out var coverUri) || coverUri.Scheme != "https" || !coverUri.Host.EndsWith(".anilist.co", StringComparison.Ordinal)) cover = null;
         int? total = node.TryGetProperty("episodes", out var episodes) && episodes.ValueKind == JsonValueKind.Number && episodes.TryGetInt32(out var n) ? n : null;
         int? mal = node.TryGetProperty("idMal", out var malNumber) && malNumber.ValueKind == JsonValueKind.Number && malNumber.TryGetInt32(out var malId) ? malId : null;
-        return new SeasonEntry(node.GetProperty("id").GetInt32(), mal, total, StringOf(node, "status") == "FINISHED", EpisodeImages(node), Related("PREQUEL"), Related("SEQUEL"));
+        return new SeasonEntry(node.GetProperty("id").GetInt32(), mal, total, StringOf(node, "status") == "FINISHED", EpisodeImages(node), cover, Related("PREQUEL"), Related("SEQUEL"));
     }
 
     public async Task<IReadOnlyList<SeasonEntry>> SeasonsAsync(int id, CancellationToken ct)
@@ -253,7 +255,7 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
         async Task<SeasonEntry> Load(int entryId)
         {
             seen.Add(entryId);
-            using var document = await QueryAsync("query($id:Int){Media(id:$id,type:ANIME){id idMal episodes status streamingEpisodes{title thumbnail} relations{edges{relationType node{id type format}}}}}", new { id = entryId }, ct);
+            using var document = await QueryAsync("query($id:Int){Media(id:$id,type:ANIME){id idMal episodes status coverImage{large} streamingEpisodes{title thumbnail} relations{edges{relationType node{id type format}}}}}", new { id = entryId }, ct);
             var node = document.RootElement.GetProperty("data").GetProperty("Media");
             if (node.ValueKind != JsonValueKind.Object) throw new ProviderException("This title is unavailable.");
             return ParseSeason(node);
@@ -281,7 +283,12 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
     {
         if (season < 1) return null;
         var chain = await SeasonsAsync(anime.Id, ct);
-        return season <= chain.Count && Fits(chain[season - 1], count, last) ? chain[season - 1] : null;
+        // Prefer the numbered relation-chain entry. If AniList's chain has an extra split cour or
+        // Anime-Sama's season numbering differs, use a unique episode-count match instead of
+        // silently assigning the previous season's pictures.
+        if (season <= chain.Count && Fits(chain[season - 1], count, last)) return chain[season - 1];
+        var matches = chain.Where(entry => Fits(entry, count, last)).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     // A season that AniList counts differently (a split cour, a recap) has another number of episodes than the site's one.
@@ -300,7 +307,7 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
     }
 }
 
-public sealed record SeasonEntry(int Id, int? MalId, int? Episodes, bool Finished, IReadOnlyDictionary<int, string>? Images, int? Prequel, int? Sequel);
+public sealed record SeasonEntry(int Id, int? MalId, int? Episodes, bool Finished, IReadOnlyDictionary<int, string>? Images, string? Cover, int? Prequel, int? Sequel);
 
 // A sliding window of request slots. Reserve hands out the next free slot and reports how
 // long the caller must wait for it, or null without reserving when that exceeds maxWait.
